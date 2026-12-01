@@ -16,10 +16,17 @@ import json
 
 import RNS
 
-try:
-    import readline  # noqa: F401 - enables line editing where available
-except ImportError:  # readline is unavailable in some Python builds, notably Windows
-    pass
+from rich import box
+from rich.console import Console
+from rich.prompt import Prompt
+from rich.table import Table
+
+from prompt_toolkit import prompt
+from prompt_toolkit.lexers import PygmentsLexer
+from prompt_toolkit.styles import Style
+
+from pygments.lexers.sql import SqlLexer
+
 
 from pathlib import Path
 from datetime import date
@@ -33,48 +40,94 @@ from rsqlite.identity import prepare_identity
 from rsqlite.initializer import initialize_environment
 
 
+console = Console()
+
 dispatch_command = shell.dispatch_command
 execute_command = shell.execute_command
 
 CONFIG_FILE = Path.home() / ".rsqlite" / "config" / "rsqlite-cli.conf"
 VERSION = "0.1.0"
 
+
+# SQL syntax highlighting.
+SQL_STYLE = Style.from_dict({
+    "pygments.keyword": "bold #C084FC",
+    "pygments.name": "#E5E7EB",
+    "pygments.name.builtin": "bold #67E8F9",
+    "pygments.literal.number": "#4ADE80",
+    "pygments.literal.string": "#4ADE80",
+    "pygments.operator": "#FBBF24",
+    "pygments.punctuation": "#9CA3AF",
+    "pygments.comment": "italic #6B7280",
+})
+
+SQL_LEXER = PygmentsLexer(SqlLexer)
+
+
 def show_servers(servers):
-    """Display the configured servers and their destination hashes."""
-    print()
-    print("Configured servers")
-    print("------------------")
+    """Display configured servers in a Rich table."""
+
+    table = Table(
+        title="Configured servers",
+        box=box.ROUNDED,
+        header_style="bold cyan",
+        border_style="blue",
+        show_lines=False
+    )
+
+    table.add_column("#", justify="right", style="bold yellow")
+    table.add_column("Server", style="bold white")
+    table.add_column("Destination Hash", style="dim cyan")
 
     for index, server in enumerate(servers, start=1):
-        print(f"{index}) {server['name']}")
-        print(f"   Destination: {server['destination_hash']}")
+        table.add_row(
+            str(index),
+            server["name"],
+            server["destination_hash"]
+        )
+
+    console.print()
+    console.print(table)
 
 
 def choose_server(servers):
-    """Let the user select a configured server and return it."""
+    """Let the user select a configured server."""
+
     show_servers(servers)
 
-    while True:
-        try:
-            choice = int(input("\nSelect server: "))
+    choices = [
+        str(index)
+        for index in range(1, len(servers) + 1)
+    ]
 
-            if 1 <= choice <= len(servers):
-                return servers[choice - 1]
+    choice = Prompt.ask(
+        "[bold cyan]Select server[/bold cyan]",
+        choices=choices,
+        default="1"
+    )
 
-        except ValueError:
-            pass
+    return servers[int(choice) - 1]
 
-        print("Invalid selection.")
+
+def read_sql_line(prompt_text):
+    """Read one line with SQL syntax highlighting."""
+
+    return prompt(
+        prompt_text,
+        lexer=SQL_LEXER,
+        style=SQL_STYLE
+    )
 
 
 def sql_prompt(servers):
     """Run the interactive SQL prompt and execute queries."""
+
     lines = []
 
     while True:
         try:
-            prompt = "rSQL> " if not lines else "...   "
-            line = input(prompt)
+            prompt_text = "rSQL> " if not lines else "...   "
+            line = read_sql_line(prompt_text)
 
         except (EOFError, KeyboardInterrupt):
             print()
@@ -89,13 +142,15 @@ def sql_prompt(servers):
 
         if cmd:
             result = execute_command(cmd, arg, servers)
+
             if result is not None:
                 if isinstance(result, str):
                     print(result)
                 else:
-                    print(formatter.render(result))
+                    console.print(formatter.render(result))
+
             continue
-        
+
         # Empty line: execute a single-line query.
         if not line and not lines:
             continue
@@ -107,9 +162,11 @@ def sql_prompt(servers):
 
             try:
                 response = transport.execute(query)
-                print(formatter.render(response))
+                console.print(formatter.render(response))
             except Exception as e:
-                print(f"Error: {e}")
+                console.print(
+                    f"[bold red]Error:[/bold red] {e}"
+                )
 
             continue
 
@@ -122,15 +179,16 @@ def sql_prompt(servers):
 
             try:
                 response = transport.execute(query)
-                print(formatter.render(response))
+                console.print(formatter.render(response))
             except Exception as e:
-                print(f"Error: {e}")
+                console.print(
+                    f"[bold red]Error:[/bold red] {e}"
+                )
 
 
 def main():
-    """Parse command-line arguments and run the rSQLite client.
-    Handle identity display, database export and interactive SQL mode.
-    """
+    """Parse command-line arguments and run the rSQLite client."""
+
     parser = argparse.ArgumentParser(description="rSQLite client")
 
     parser.add_argument(
@@ -201,33 +259,64 @@ def main():
         print(f"Identity hash : {RNS.prettyhexrep(identity.hash)}")
         return
 
-    print()
-    print("rSQLite")
-    print("-------")
-    print(f"Identity : {identity_file}")
+    # Application header.
+    console.print()
+    console.print("[bold bright_cyan]rSQLite[/bold bright_cyan]")
+    console.print(
+        "[dim]Remote SQLite Database Access over Reticulum[/dim]"
+    )
+    console.print(f"[dim]Version {VERSION}[/dim]")
+    console.print()
 
+    # Client identity.
+    console.print(
+        f"[bold cyan]Client identity:[/bold cyan] "
+        f"[white]{identity_file}[/white]"
+    )
+    console.print()
+
+    # Server selection.
     server = choose_server(servers)
 
-    print()
-    print(f"Connected server   : {server['name']}")
-    print(f"Destination hash   : {server['destination_hash']}")
-    print()
+    # Display selected server information.
+    console.print(
+        f"\n[bold green]Selected server:[/bold green] "
+        f"{server['name']}"
+    )
+
+    console.print(
+        f"[dim]Destination hash:[/dim] "
+        f"[cyan]{server['destination_hash']}[/cyan]\n"
+    )
 
     try:
-        transport.connect(identity_file, server["destination_hash"])
-        
+        transport.connect(
+            identity_file,
+            server["destination_hash"]
+        )
+
         if args.export:
-            query = f'SELECT * FROM "{args.export.replace(chr(34), chr(34) * 2)}"'
+            query = (
+                f'SELECT * FROM '
+                f'"{args.export.replace(chr(34), chr(34) * 2)}"'
+            )
+
             response = transport.execute(query)
 
-            result = json.loads(response) if isinstance(response, str) else response
+            result = (
+                json.loads(response)
+                if isinstance(response, str)
+                else response
+            )
 
             if not result.get("ok", False):
-                print(formatter.render(result))
+                console.print(formatter.render(result))
                 return
 
             output_file = args.output or (
-                f"{args.export}.{date.today().strftime('%d.%m.%y')}.{args.format}"
+                f"{args.export}."
+                f"{date.today().strftime('%d.%m.%y')}."
+                f"{args.format}"
             )
 
             exporters = {
@@ -237,14 +326,24 @@ def main():
             }
 
             exporters[args.format](result, output_file)
-            print(f"Export completed: {output_file}")
+
+            console.print(
+                f"[bold green]Export completed:[/bold green] "
+                f"{output_file}"
+            )
+
             return
 
         sql_prompt(servers)
+
     except Exception as e:
-        print(f"Error: {e}")
+        console.print(
+            f"[bold red]Error:[/bold red] {e}"
+        )
+
     finally:
         transport.close()
+
 
 if __name__ == "__main__":
     main()

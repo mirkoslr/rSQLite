@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="docs/images/rsqlite-logo.png"
+       width="160"
+       alt="rSQLite - Red Panda Network Badge">
+</p>
+
 # rSQLite
 
 **SQLite over Reticulum.**
@@ -121,7 +127,8 @@ SELECT sqlite_version();
 The client establishes a Reticulum Link to the selected server and executes SQL statements through the Request/Response mechanism.
 
 <p align="center">
-  <img src="docs/images/cli.png" width="70%" alt="rSQLite command-line query results">
+  <img src="docs/images/cli.0.png" width="48%" alt="rSQLite command-line client">
+  <img src="docs/images/cli.1.png" width="48%" alt="rSQLite SQL query results">
 </p>
 
 ### Export a table from the command line
